@@ -251,12 +251,15 @@ func TestOwnPhonesNeverWider(t *testing.T) {
 	if res := publish(t, h, &p2pv1.PublishItemsRequest{PairedPeers: paired, OwnPhones: own("mine"), Upserts: []*p2pv1.PhoneItem{big}}); len(res.Refused) != 1 || h.own.gets("theirs") {
 		t.Errorf("refused %v, theirs served %v", res.Refused, h.own.gets("theirs"))
 	}
-	// An older app that takes over does not say it: until its first publish the phones stay as they were.
+	// An older app that takes over does not say it: it is refused with the reason, and the lists stay shut.
 	watchApp(t, h)
-	if h.own.gets("theirs") {
-		t.Error("a new app opened the lists before it published")
+	_, err := h.Publish(&p2pv1.PublishItemsRequest{PairedPeers: paired})
+	if status.Code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), "after the gateway restarts") || h.own.gets("theirs") {
+		t.Errorf("an older app after a newer one: %v, theirs served %v", err, h.own.gets("theirs"))
 	}
-	publish(t, h, &p2pv1.PublishItemsRequest{PairedPeers: paired})
+	// After a restart nobody said it, and every paired phone is served as before.
+	h = NewPhoneHub("acme", "gw")
+	publish(t, h, &p2pv1.PublishItemsRequest{PairedPeers: paired, Upserts: []*p2pv1.PhoneItem{item("a")}})
 	if s := new(screen).take(t, mustAttach(t, h, "theirs")); s.hello != p2pv1.PhoneOwn_PHONE_OWN_UNSPECIFIED || len(s.items) != 1 {
 		t.Errorf("with an older app: %+v, want every paired phone served as before", s)
 	}

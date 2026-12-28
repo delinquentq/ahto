@@ -113,9 +113,9 @@ Decided:
    lists, and one value cannot be half new. What a single other person may see goes through the views, which name their
    phones themselves.
 2. **Set and unset differ.** Unset is an app that does not say, and every paired phone is served as before. Set with no
-   phones means nobody. An app that sent it once sends it with every call: a call without it is refused, because read as
-   "every phone" it would hand one person's lists to another. A new `WatchLink` is a new app and may leave it out; until it
-   publishes, the phones stay as they were.
+   phones means nobody. Once a call had it, a call without it is refused until the gateway restarts, because read as
+   "every phone" it would hand one person's lists to another. This holds for another app too: somebody who goes back to an
+   older app gets the refusal, with the reason in it, and restarts the gateway; then every paired phone is served as before.
 3. **Never wider by a mistake.** An own phone that is not paired, or one named twice, refuses the whole call, and
    nothing changes. After a restart no phone is served until the first publish, as today.
 4. **Checked when it arrives.** An answer, a detail, a request and the opening of a terminal ask for the group at that

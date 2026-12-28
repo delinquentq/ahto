@@ -22,7 +22,6 @@ func ownFrame(own p2pv1.PhoneOwn) []byte {
 // say: every paired phone is served as an own one.
 type ownPhones struct {
 	said bool
-	by   *phoneWatcher             // the app that said it, by its stream
 	m    map[string]p2pv1.PhoneOwn // YES or UNDECIDED; a phone that is not in it is NO
 }
 
@@ -90,11 +89,12 @@ func checkOwn(req *p2pv1.PublishItemsRequest) error {
 	return nil
 }
 
-// ownForgotten refuses a call without own_phones from the app that sent it before: read as "every
-// phone is served" it would hand one person's lists to another.
+// ownForgotten refuses a call without own_phones once one had it, also from another or an older app:
+// read as "every phone is served" it would hand one person's lists to another. A restart of the
+// gateway ends it.
 func (h *PhoneHub) ownForgotten(req *p2pv1.PublishItemsRequest) error {
-	if req.GetOwnPhones() == nil && h.own.said && h.own.by == h.watch {
-		return status.Error(codes.FailedPrecondition, "own_phones was sent before: send it with every call")
+	if req.GetOwnPhones() == nil && h.own.said {
+		return status.Error(codes.FailedPrecondition, "own_phones is missing, and this gateway was told before which phones are the person's own: without it every paired phone would get the lists. Send it with every call; an app that does not know it can publish again after the gateway restarts")
 	}
 	return nil
 }
@@ -104,11 +104,10 @@ func (h *PhoneHub) ownForgotten(req *p2pv1.PublishItemsRequest) error {
 // became own ones: they are sent every list by offerLists once the table stands. Under h.mu.
 func (h *PhoneHub) setOwn(g *p2pv1.OwnPhones) (joined map[*PhoneConn]struct{}) {
 	was := h.own
-	h.own.by = h.watch
 	if was.same(g) { // the common call: no map, no scan of the phones
 		return nil
 	}
-	h.own = ownPhones{said: g != nil, by: h.watch}
+	h.own = ownPhones{said: g != nil}
 	if g != nil {
 		h.own.m = make(map[string]p2pv1.PhoneOwn, len(g.GetPeers())+len(g.GetUndecided()))
 		for _, p := range g.GetPeers() {
