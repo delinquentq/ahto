@@ -453,13 +453,21 @@ func (s *Server) lake(b function.Builtin, q lakeQuery) function.Builtin {
 		if err != nil {
 			return nil, StatusOf(err)
 		}
-		n, err := q(ctx, r, c, call)
+		var n query.Named
+		var rr array.RecordReader
+		// The engine has computed the whole answer when Arrow returns, so a slow reader holds no turn.
+		err = s.turns.run(ctx, func() (err error) {
+			if n, err = q(ctx, r, c, call); lacksMemory(err) {
+				return err
+			} else if err != nil {
+				return StatusOf(err)
+			}
+			if rr, err = r.Arrow(ctx, n); err != nil {
+				n.Release()
+			}
+			return err
+		})
 		if err != nil {
-			return nil, StatusOf(err)
-		}
-		rr, err := r.Arrow(ctx, n)
-		if err != nil {
-			n.Release()
 			return nil, s.queryError(ctx, err)
 		}
 		return &heldReader{RecordReader: rr, done: func() { n.Release(); release() }}, nil

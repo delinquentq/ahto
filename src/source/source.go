@@ -87,6 +87,8 @@ type Server struct {
 	public atomic.Bool
 	// queries holds one token for each client SQL query running in public mode.
 	queries chan struct{}
+	// turns bounds how many built-ins compute at once.
+	turns *turns
 	// workers runs the queries that need caps (isolate.go); it shares public.
 	workers *Workers
 	// runs is the agent run table a network admin's SQL and the run built-ins read
@@ -212,7 +214,8 @@ func New(s lake.Settings, version string, logger zerolog.Logger) (*Server, error
 	ctx, cancel := context.WithCancel(context.Background())
 	srv := &Server{settings: s, version: version, logger: logger, runner: runner, forge: &forge.Client{}, ctx: ctx, cancel: cancel,
 		blobs: blobs{held: map[string]*heldStream{}}, heavy: make(chan struct{}, 1), sync: y, hookSecret: secret, kept: newLRU(keptEntries, s.Limits.Answers().Kept), warmed: make(chan struct{}),
-		queries: make(chan struct{}, cmp.Or(s.Limits.QueryRunning, lake.DefaultQueryRunning))}
+		queries: make(chan struct{}, cmp.Or(s.Limits.QueryRunning, lake.DefaultQueryRunning)),
+		turns:   newTurns(s.Limits.QueryBytes(lake.HostMemory()))}
 	srv.pulls.start(ctx)
 	srv.workers = NewWorkers(s, &srv.public, logger)
 	if n := s.Limits.SearchBytes(); n > 0 {
