@@ -562,7 +562,7 @@ func (r *Repo) headEntry(commit git.OID, path string) (Entry, bool) {
 }
 
 // Use is what HeadUses lists for a name: the files that call it (calls.callee), name it
-// (symbol_refs.name) or declare it (symbols.name).
+// (symbol_refs.name), both by the name it is defined with (DefinedName), or declare it (symbols.name).
 type Use uint8
 
 const (
@@ -637,13 +637,13 @@ func (e *Engine) IndexHeadUses(ctx context.Context, repos []*Repo) error {
 		col, table string
 		use        Use
 	}{
-		{"callee", "calls", UseCalls},
-		{"name", "symbol_refs", UseRefs},
-		{"name", "symbols", UseSymbols},
+		{DefinedName("x", "callee"), "calls", UseCalls},
+		{DefinedName("x", "name"), "symbol_refs", UseRefs},
+		{"x.name", "symbols", UseSymbols},
 	} {
-		err := e.Each(ctx, `SELECT DISTINCT tf.tree_oid, x.`+q.col+`, x.blob_oid
+		err := e.Each(ctx, `SELECT DISTINCT tf.tree_oid, `+q.col+`, x.blob_oid
 FROM (SELECT DISTINCT tree_oid, oid FROM tree_files WHERE tree_oid IN (SELECT unnest($1::VARCHAR[])) AND path IS NOT NULL) tf
-JOIN `+q.table+` x ON x.blob_oid = tf.oid WHERE x.`+q.col+` IS NOT NULL`, []any{trees}, func(row []any) error {
+JOIN `+q.table+` x ON x.blob_oid = tf.oid WHERE `+q.col+` IS NOT NULL`, []any{trees}, func(row []any) error {
 			t, name, oid := row[0].(string), row[1].(string), row[2].(string)
 			i, ok := oids[oid]
 			if !ok {

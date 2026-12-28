@@ -332,8 +332,9 @@ var rustExportsSQL = `WITH RECURSIVE ux AS (
   FROM imports i JOIN f fi ON fi.oid = i.blob_oid
   WHERE ` + extOf("fi.path") + ` IN (` + filerole.ExtsSQL(filerole.RustExts) + `) AND ` + importRow + ` AND (i.name = '*' OR i.name IN (SELECT name FROM d) AND i.alias IS NULL AND i.path LIKE '%::%')
 ), r(blob_oid, idx, mk) AS (
-  SELECT d.blob_oid, d.idx, ` + modKey("d.path") + `
-  FROM d WHERE d.container IS NULL AND d.kind <> 'field' AND ` + extOf("d.path") + ` IN (` + filerole.ExtsSQL(filerole.RustExts) + `)
+  SELECT d.blob_oid, d.idx, unnest([` + modKey("d.path") + `, ` + modKey("mounts.at") + `])
+  FROM d LEFT JOIN mounts ON mounts.path = d.path
+  WHERE d.container IS NULL AND d.kind <> 'field' AND ` + extOf("d.path") + ` IN (` + filerole.ExtsSQL(filerole.RustExts) + `)
   UNION
   SELECT r.blob_oid, r.idx, ` + modKey("u.path") + `
   FROM r JOIN d ON d.blob_oid = r.blob_oid AND d.idx = r.idx JOIN ux u ON u.name = d.name OR u.name = '*'
@@ -373,17 +374,20 @@ func rustOf(x, col string) string {
       OR replace(` + pathHead(p) + `, '_', '-') = regexp_extract(` + root + `, '([^/]+)/src$', 1)
       OR replace(` + pathHead(p) + `, '_', '-') IN (SELECT cn FROM crates WHERE crates.dir = regexp_replace(` + root + `, 'src$', '')))`
 	}
-	glob := `(g.g || coalesce('::' || ` + x + `.qualifier, ''))`
+	// A path from self or super is in import_path whole, as read from the file's own module;
+	// mod is whole too.
+	glob := `(g.g || CASE WHEN ` + x + `.resolution = 'import' OR ` + x + `.qualifier IS NULL OR ` + pathHead(x+".qualifier") + ` IN ('self', 'super') THEN '' ELSE '::' || ` + x + `.qualifier END)`
 	named := func(mk string) string {
 		return `EXISTS (SELECT 1 FROM rx WHERE rx.blob_oid = d.blob_oid AND rx.idx = d.idx AND rx.mk = ` + mk + `)`
 	}
 	return `(d.container IS NULL AND ` + extOf(col) + ` IN (` + filerole.ExtsSQL(filerole.RustExts) + `) AND ` + extOf("d.path") + ` IN (` + filerole.ExtsSQL(filerole.RustExts) + `) AND ` + root + ` <> ''
     AND (` + mod + ` IS NOT NULL AND ` + crate(mod) + `
       AND ` + named(modAt(root, mod)) + `
-    OR ` + x + `.resolution = 'none' AND ` + x + `.import_path IS NOT NULL AND EXISTS (
-      SELECT 1 FROM (SELECT unnest(string_split(` + x + `.import_path, ',')) AS g) g
+    OR (` + x + `.resolution = 'none' AND ` + x + `.import_path IS NOT NULL OR ` + x + `.resolution = 'import' AND ` + pathHead(x+".import_path") + ` IN ('self', 'super')) AND EXISTS (
+      SELECT 1 FROM (SELECT unnest(string_split(CASE ` + x + `.resolution WHEN 'import' THEN ` + mod + ` ELSE ` + x + `.import_path END, ',')) AS g) g
+      LEFT JOIN mounts ON mounts.path = ` + col + ` AND starts_with(g.g, 'super')
       JOIN rx ON rx.blob_oid = d.blob_oid AND rx.idx = d.idx
-      WHERE CASE WHEN ` + pathHead("g.g") + ` IN ('self', 'super') THEN rx.mk = ` + rustUseMod(col, glob) + `
+      WHERE CASE WHEN ` + pathHead("g.g") + ` IN ('self', 'super') THEN rx.mk = ` + rustUseMod("coalesce(mounts.at, "+col+")", glob) + `
         ELSE ` + crate(glob) + ` AND rx.mk = ` + modAt(root, glob) + ` END)))`
 }
 
@@ -732,6 +736,10 @@ func callSitesSQL(l langs, name string, h headBlobs) string {
 	if l.sw {
 		callee = " c.callee, c.receiver_type,"
 	}
+	called := "c.callee"
+	if l.rs {
+		called = query.DefinedName("c", "callee")
+	}
 	sel := func(on, filter, where string) string {
 		return `SELECT d.path AS d_path, d.line AS d_line, coalesce(d.container || '.', '') || d.name AS d_name,
   d.container AS d_container, cf.path, c.start_line::BIGINT AS line, c.start_byte, c.blob_oid, c.caller_idx, c.qualifier, c.resolution,` + callee + `
@@ -742,12 +750,12 @@ func callSitesSQL(l langs, name string, h headBlobs) string {
     WHEN ` + dirOf("cf.path") + ` = d.dir THEN 1
     WHEN di.blob_oid IS NOT NULL THEN 2
     ELSE 3 END AS near0
-FROM d JOIN calls c ON c.callee = ` + on + ` JOIN f cf ON cf.oid = c.blob_oid
+FROM d JOIN calls c ON ` + called + ` = ` + on + ` JOIN f cf ON cf.oid = c.blob_oid
 LEFT JOIN (SELECT DISTINCT i.blob_oid, dd.dir FROM (SELECT DISTINCT dir FROM d WHERE dir <> '' AND container IS NOT NULL) dd
   JOIN imports i ON ` + importRow + ` AND ` + importOf("i.path", "dd.dir") + ` JOIN f fi ON fi.oid = i.blob_oid) di ON di.blob_oid = c.blob_oid AND di.dir = d.dir
 WHERE d.kind <> 'field'` + filter + ` AND ` + where
 	}
-	named := nameIs("c.callee", name) + h.in("c.blob_oid")
+	named := nameIs(called, name) + h.in("c.blob_oid")
 	byName := func(where string) string { return sel("d.name", named, where) }
 	base := `(` + useOf("c", "cf.path") + `
   OR (d.container IS NOT NULL AND c.qualifier IS NOT NULL AND c.resolution IN ('local', 'none')
@@ -968,11 +976,15 @@ FROM rc LEFT JOIN us ON us.blob_oid = rc.blob_oid AND us.idx = rc.symbol_idx`
 // refSitesSQL is rc, the uses refsSQL reads before it names the symbol each is in; name
 // as in callSitesSQL.
 func refSitesSQL(l langs, name string, h headBlobs) string {
+	named := "x.name"
+	if l.rs {
+		named = query.DefinedName("x", "name")
+	}
 	sel := func(where string) string {
 		return `SELECT d.path AS d_path, d.line AS d_line, d.name AS d_name, rf.path, x.start_line::BIGINT AS line,
   x.kind, x.blob_oid, x.symbol_idx, x.start_byte
-FROM d JOIN symbol_refs x ON x.name = d.name JOIN f rf ON rf.oid = x.blob_oid
-WHERE d.container IS NULL AND d.kind <> 'field'` + nameIs("x.name", name) + h.in("x.blob_oid") + ` AND ` + where
+FROM d JOIN symbol_refs x ON ` + named + ` = d.name JOIN f rf ON rf.oid = x.blob_oid
+WHERE d.container IS NULL AND d.kind <> 'field'` + nameIs(named, name) + h.in("x.blob_oid") + ` AND ` + where
 	}
 	base := useOf("x", "rf.path")
 	return sel(base) + langBranches(sel, "x", "rf.path", base, l)
@@ -1052,6 +1064,7 @@ func addUses(p *parts, l langs, callers, refs bool, name string, of useFiles) {
 	// us is the symbols of the files the uses are in, read once for both: joining the
 	// symbols table whole to the few uses hashed every symbol of the lake.
 	if l.rs {
+		p.sql("mounts", query.RustMountSQL)
 		p.sql("rx", rustExportsSQL)
 		p.sql("crates", cratesSQL)
 	}
