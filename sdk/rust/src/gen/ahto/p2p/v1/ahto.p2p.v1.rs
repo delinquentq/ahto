@@ -904,8 +904,9 @@ pub struct PublishItemsRequest {
     /// Which of paired_peers are the person's own phones. Unset is an app that does not say: every
     /// paired phone is served all lists. Set, only the own phones get items, agents, status, shares,
     /// offers and pushes, and only they may answer, ask for a detail, send a request or open a
-    /// terminal; with none, nobody. Views name their phones themselves. An app that sent it once
-    /// sends it with every call. The capability is p2p.phone.own_phones.
+    /// terminal; with none, nobody. Views name their phones themselves. Once a call had it, every
+    /// call has it, from any app: one without it is refused until the gateway restarts. The
+    /// capability is p2p.phone.own_phones.
     #[prost(message, optional, tag="8")]
     pub own_phones: ::core::option::Option<OwnPhones>,
 }

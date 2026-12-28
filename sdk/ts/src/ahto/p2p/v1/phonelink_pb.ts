@@ -90,8 +90,9 @@ export type PublishItemsRequest = Message<"ahto.p2p.v1.PublishItemsRequest"> & {
    * Which of paired_peers are the person's own phones. Unset is an app that does not say: every
    * paired phone is served all lists. Set, only the own phones get items, agents, status, shares,
    * offers and pushes, and only they may answer, ask for a detail, send a request or open a
-   * terminal; with none, nobody. Views name their phones themselves. An app that sent it once
-   * sends it with every call. The capability is p2p.phone.own_phones.
+   * terminal; with none, nobody. Views name their phones themselves. Once a call had it, every
+   * call has it, from any app: one without it is refused until the gateway restarts. The
+   * capability is p2p.phone.own_phones.
    *
    * @generated from field: ahto.p2p.v1.OwnPhones own_phones = 8;
    */
@@ -3654,10 +3655,10 @@ export const PhoneLinkService: GenService<{
    * too_large) and an older row with its id is removed. own_phones says which of the paired
    * phones are the person's own: only they get what the app publishes and may answer. Errors:
    * INVALID_ARGUMENT for an empty network, an empty or long id, a bad peer id, an own phone that
-   * is not paired;
-   * RESOURCE_EXHAUSTED for a table over 256 items; NOT_FOUND for a
-   * network this node does not run; FAILED_PRECONDITION for a seq that is not newer, and for a
-   * call without own_phones after the same app sent it. A refused call changes nothing.
+   * is not paired; RESOURCE_EXHAUSTED for a table over 256 items; NOT_FOUND for a network this
+   * node does not run; FAILED_PRECONDITION for a seq that is not newer, and for a call without
+   * own_phones once a call from any app had it, until the gateway restarts. A refused call
+   * changes nothing.
    *
    * @generated from rpc ahto.p2p.v1.PhoneLinkService.PublishItems
    */

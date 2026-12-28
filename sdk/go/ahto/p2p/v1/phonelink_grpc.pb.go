@@ -61,10 +61,10 @@ type PhoneLinkServiceClient interface {
 	// too_large) and an older row with its id is removed. own_phones says which of the paired
 	// phones are the person's own: only they get what the app publishes and may answer. Errors:
 	// INVALID_ARGUMENT for an empty network, an empty or long id, a bad peer id, an own phone that
-	// is not paired;
-	// RESOURCE_EXHAUSTED for a table over 256 items; NOT_FOUND for a
-	// network this node does not run; FAILED_PRECONDITION for a seq that is not newer, and for a
-	// call without own_phones after the same app sent it. A refused call changes nothing.
+	// is not paired; RESOURCE_EXHAUSTED for a table over 256 items; NOT_FOUND for a network this
+	// node does not run; FAILED_PRECONDITION for a seq that is not newer, and for a call without
+	// own_phones once a call from any app had it, until the gateway restarts. A refused call
+	// changes nothing.
 	PublishItems(ctx context.Context, in *PublishItemsRequest, opts ...grpc.CallOption) (*PublishItemsResponse, error)
 	// Streams what the app must act on: first a hello, then each detail a phone asks for and
 	// each signed answer a phone sends, as received. One app watches at a time: a second
@@ -319,10 +319,10 @@ type PhoneLinkServiceServer interface {
 	// too_large) and an older row with its id is removed. own_phones says which of the paired
 	// phones are the person's own: only they get what the app publishes and may answer. Errors:
 	// INVALID_ARGUMENT for an empty network, an empty or long id, a bad peer id, an own phone that
-	// is not paired;
-	// RESOURCE_EXHAUSTED for a table over 256 items; NOT_FOUND for a
-	// network this node does not run; FAILED_PRECONDITION for a seq that is not newer, and for a
-	// call without own_phones after the same app sent it. A refused call changes nothing.
+	// is not paired; RESOURCE_EXHAUSTED for a table over 256 items; NOT_FOUND for a network this
+	// node does not run; FAILED_PRECONDITION for a seq that is not newer, and for a call without
+	// own_phones once a call from any app had it, until the gateway restarts. A refused call
+	// changes nothing.
 	PublishItems(context.Context, *PublishItemsRequest) (*PublishItemsResponse, error)
 	// Streams what the app must act on: first a hello, then each detail a phone asks for and
 	// each signed answer a phone sends, as received. One app watches at a time: a second
