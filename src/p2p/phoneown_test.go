@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -164,6 +165,11 @@ func TestOwnPhonesGetTheListsAndNobodyElse(t *testing.T) {
 	}
 }
 
+// asked reports whether ev brings the app something a phone asked for.
+func asked(ev *p2pv1.WatchLinkResponse) bool {
+	return ev.GetAnswerReceived() != nil || ev.GetRequestReceived() != nil || ev.GetDetailRequested() != nil || ev.GetTerminalRequested() != nil
+}
+
 func TestOwnPhonesChange(t *testing.T) {
 	h, app, pub := ownRig(t)
 	a, b := mustAttach(t, h, "mine"), mustAttach(t, h, "theirs")
@@ -171,13 +177,21 @@ func TestOwnPhonesChange(t *testing.T) {
 	app.next(t) // two connects
 	app.next(t)
 	// What mine asked for and the app has not settled.
-	_, ans := answerBytes(t, &p2pv1.PhoneAnswer{ItemId: "a", AnswerId: "ans", Signed: []byte("s"), Signature: []byte("g")})
-	h.HandleFrame(a, ans, 5)
-	h.HandleFrame(a, mustFrame(requestFrame("req", "hello", 10)), 17)
-	get, _ := proto.Marshal(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_DetailGet{DetailGet: &p2pv1.PhoneDetailGet{RequestId: "d", ItemId: "a"}}})
-	h.HandleFrame(a, get, 3)
-	open, _ := proto.Marshal(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_TerminalOpen{TerminalOpen: &p2pv1.TerminalOpen{TerminalId: "t1"}}})
-	h.HandleFrame(a, open, 9)
+	ask := func(answer, request, detail string) {
+		_, ans := answerBytes(t, &p2pv1.PhoneAnswer{ItemId: "a", AnswerId: answer, Signed: []byte("s"), Signature: []byte("g")})
+		h.HandleFrame(a, ans, 5)
+		h.HandleFrame(a, mustFrame(requestFrame(request, "hello", 10)), 17)
+		get, _ := proto.Marshal(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_DetailGet{DetailGet: &p2pv1.PhoneDetailGet{RequestId: detail, ItemId: "a"}}})
+		h.HandleFrame(a, get, 3)
+		open, _ := proto.Marshal(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_TerminalOpen{TerminalOpen: &p2pv1.TerminalOpen{TerminalId: "t1"}}})
+		h.HandleFrame(a, open, 9)
+	}
+	ask("ans", "req", "d")
+	for range 4 { // all four are at the app before the change, so none of them arrives after it
+		if ev := app.next(t); !asked(ev) {
+			t.Fatalf("the app heard %v, want one of the four", ev)
+		}
+	}
 	mine.take(t, a)
 	if len(mine.results)+len(mine.requests)+len(mine.detail)+len(mine.end) != 0 {
 		t.Fatalf("refused before the change: %+v", mine)
@@ -198,14 +212,17 @@ func TestOwnPhonesChange(t *testing.T) {
 	}
 
 	// Asked again after the change: refused as it arrives, and nothing reaches the app.
-	for len(app.events) > 0 {
-		<-app.events
+	ask("ans2", "req2", "d2")
+	for quiet := false; !quiet; {
+		select {
+		case ev := <-app.events: // the terminal that ended with the change may still be released
+			if asked(ev) {
+				t.Fatalf("after the change the app heard %v", ev)
+			}
+		case <-time.After(20 * time.Millisecond):
+			quiet = true
+		}
 	}
-	h.HandleFrame(a, ans, 5)
-	h.HandleFrame(a, mustFrame(requestFrame("req", "hello", 10)), 17)
-	h.HandleFrame(a, get, 3)
-	h.HandleFrame(a, open, 9)
-	noEvent(t, app)
 	if mine.take(t, a); len(mine.results) != 2 || len(mine.requests) != 2 || len(mine.detail) != 2 || len(mine.end) != 2 {
 		t.Errorf("asked after the change: %+v", mine)
 	}
