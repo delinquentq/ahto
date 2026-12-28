@@ -116,6 +116,8 @@ Decided:
    phones means nobody. Once a call had it, a call without it is refused until the gateway restarts, because read as
    "every phone" it would hand one person's lists to another. This holds for another app too: somebody who goes back to an
    older app gets the refusal, with the reason in it, and restarts the gateway; then every paired phone is served as before.
+   When another app takes over, its first `PublishItems` replaces the whole table, also when it is not a snapshot: the rows
+   before were for the phones the other app had named.
 3. **Never wider by a mistake.** An own phone that is not paired, or one named twice, refuses the whole call, and
    nothing changes. After a restart no phone is served until the first publish, as today.
 4. **Checked when it arrives.** An answer, a detail, a request and the opening of a terminal ask for the group at that

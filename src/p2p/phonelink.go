@@ -220,7 +220,8 @@ type PhoneHub struct {
 	seq         uint64
 	items       map[string]*p2pv1.PhoneItem
 	paired      map[string]struct{}
-	own         ownPhones // which of them are the person's own
+	own         ownPhones     // which of them are the person's own
+	rowsBy      *phoneWatcher // the app that published the items last
 	conns       map[*PhoneConn]struct{}
 	opening     map[string][]*openSlot // streams a paired phone has opened and not yet attached, by peer
 	openN       int                    // the sum of opening
@@ -731,7 +732,10 @@ func (h *PhoneHub) publishLocked(req *p2pv1.PublishItemsRequest, refused []*p2pv
 		seq = h.seq + 1
 	}
 	h.seq = seq
-	if req.GetSnapshot() {
+	// The rows of the app before were for its own phones: another app's first publish replaces them all.
+	snapshot := req.GetSnapshot() || h.own.said && h.rowsBy != h.watch
+	h.rowsBy = h.watch
+	if snapshot {
 		clear(h.items)
 	}
 	for _, id := range req.GetResolvedIds() {
@@ -766,8 +770,8 @@ func (h *PhoneHub) publishLocked(req *p2pv1.PublishItemsRequest, refused []*p2pv
 	}
 	joined := h.setOwn(req.GetOwnPhones())
 	var reached uint32
-	if req.GetSnapshot() || len(req.GetUpserts()) > 0 || len(req.GetResolvedIds()) > 0 {
-		items := &p2pv1.ItemsUpdate{Seq: seq, Snapshot: req.GetSnapshot(), Upserts: req.GetUpserts(), ResolvedIds: req.GetResolvedIds(), Resolved: req.GetResolved()}
+	if snapshot || len(req.GetUpserts()) > 0 || len(req.GetResolvedIds()) > 0 {
+		items := &p2pv1.ItemsUpdate{Seq: seq, Snapshot: snapshot, Upserts: req.GetUpserts(), ResolvedIds: req.GetResolvedIds(), Resolved: req.GetResolved()}
 		body := &p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Items{Items: items}}
 		frame := phoneFrame(body)
 		if len(frame) > PhoneMaxFrame && len(items.GetResolved()) > 0 { // fits counted the update without the reasons: they go first

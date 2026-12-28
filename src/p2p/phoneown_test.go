@@ -265,6 +265,26 @@ func TestOwnPhonesNeverWider(t *testing.T) {
 	}
 }
 
+// Another app that names other phones does not hand them the rows of the app before, and its own
+// phones lose them too.
+func TestOwnPhonesTakenOver(t *testing.T) {
+	h, _, pub := ownRig(t)
+	a, b := mustAttach(t, h, "mine"), mustAttach(t, h, "theirs")
+	mine, theirs := new(screen).take(t, a), new(screen).take(t, b)
+	watchApp(t, h)
+	pub(own("mine", "theirs"), "new")
+	if mine.take(t, a); !slices.Equal(mine.items, []string{"new"}) {
+		t.Errorf("own phone holds %v, want the new app's row alone", mine.items)
+	}
+	if theirs.take(t, b); !slices.Equal(theirs.items, []string{"new"}) {
+		t.Errorf("the phone that joined holds %v, want the new app's row alone", theirs.items)
+	}
+	pub(own("mine", "theirs"), "more") // from then on an update is an update
+	if theirs.take(t, b); !slices.Equal(theirs.items, []string{"new", "more"}) {
+		t.Errorf("after a second publish: %v", theirs.items)
+	}
+}
+
 func TestOwnPhonesPush(t *testing.T) {
 	a := newAPNS(t)
 	p, _ := testPushSender(t, a)
