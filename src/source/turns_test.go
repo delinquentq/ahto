@@ -36,7 +36,7 @@ func TestTurnsAskAgainAlone(t *testing.T) {
 				defer running.Add(-1)
 				for m := most.Load(); n > m && !most.CompareAndSwap(m, n); m = most.Load() {
 				}
-				time.Sleep(time.Second)
+				time.Sleep(100 * time.Millisecond)
 				if fails(running.Load() - 1) {
 					return lack
 				}
@@ -62,6 +62,40 @@ func TestTurnsAskAgainAlone(t *testing.T) {
 		}
 		if tries, err := ask(func(int64) bool { return false }); tries != 1 || err != nil {
 			t.Errorf("after it: %d tries, %v", tries, err)
+		}
+	})
+}
+
+// A question that is too large even alone, asked again and again, does not stop quick ones.
+func TestTurnsQuickBesideTooLarge(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, n := range []int64{1, 4} {
+			q := turnsOf(n)
+			var wg sync.WaitGroup
+			for range 2 {
+				wg.Go(func() {
+					for range 3 {
+						_ = q.run(t.Context(), func() error {
+							time.Sleep(20 * time.Second)
+							return &query.QueryError{Kind: "out of memory", Message: "failed to allocate data of size 1.0 MiB"}
+						})
+					}
+				})
+			}
+			var worst atomic.Int64
+			for range 100 {
+				wg.Go(func() {
+					at := time.Now()
+					_ = q.run(t.Context(), func() error { time.Sleep(100 * time.Millisecond); return nil })
+					for d, m := int64(time.Since(at)), worst.Load(); d > m && !worst.CompareAndSwap(m, d); m = worst.Load() {
+					}
+				})
+				time.Sleep(time.Second)
+			}
+			wg.Wait()
+			if d := time.Duration(worst.Load()); d > 5*time.Second {
+				t.Errorf("%d turns: a quick question took %s", n, d)
+			}
 		}
 	})
 }

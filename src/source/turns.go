@@ -3,6 +3,8 @@ package source
 import (
 	"context"
 	"runtime"
+	"sync"
+	"time"
 
 	"golang.org/x/sync/semaphore"
 
@@ -12,6 +14,14 @@ import (
 // turnMemory is the engine memory one turn stands for: three explain_symbol at once fit an engine
 // with 1 GB on a large repository, four sometimes do not (atlas/studies/0156).
 const turnMemory = 300 << 20
+
+// A slow question must not stop the others: it keeps its turn for turnHold and then computes on
+// without one. So a turn comes free every turnHold at the latest; behind a long line nobody waits
+// longer than turnWait.
+const (
+	turnHold = 2 * time.Second
+	turnWait = 10 * time.Second
+)
 
 // turns lets as many built-ins compute at the same time as the engine's memory holds; the others
 // wait for a turn. DuckDB bounds the memory of the engine only, not of a query, so without it a
@@ -48,9 +58,17 @@ func lacksMemory(err error) bool {
 }
 
 func (t *turns) with(ctx context.Context, n int64, do func() error) error {
-	if err := t.sem.Acquire(ctx, n); err != nil {
-		return err
+	wait, cancel := context.WithTimeout(ctx, turnWait)
+	err := t.sem.Acquire(wait, n)
+	cancel()
+	if err != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return do()
 	}
-	defer t.sem.Release(n)
+	release := sync.OnceFunc(func() { t.sem.Release(n) })
+	defer release()
+	defer time.AfterFunc(turnHold, release).Stop()
 	return do()
 }
