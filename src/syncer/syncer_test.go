@@ -543,38 +543,72 @@ func TestSyncPushWhileContinuationQueued(t *testing.T) {
 	gittest.Commit(t, long, "f.go", "package p\n", "c")
 	short := gittest.Init(t)
 	gittest.Commit(t, short, "s.go", "package s\n", "x")
-	y, err := New(settings(t), Options{Version: "test", Logger: zerolog.Nop(), Tick: time.Hour, LockWait: time.Second, ParseSlice: 1})
+	y, err := New(settings(t), Options{Version: "test", Logger: zerolog.Nop(), Tick: time.Hour, LockWait: time.Second, Watch: -1, ParseSlice: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(y.Close)
 	y.AllowLocal(true)
 	y.Start()
-	a, _ := y.Add(AddRequest{URL: long})
-	wait(t, y, a.ID)
-	b, _ := y.Add(AddRequest{URL: short})
-	wait(t, y, b.ID)
+	a, err := y.Add(AddRequest{URL: long})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a = wait(t, y, a.ID); a.State != StateDone {
+		t.Fatalf("add long finished as %+v", a)
+	}
+	b, err := y.Add(AddRequest{URL: short})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b = wait(t, y, b.ID); b.State != StateDone {
+		t.Fatalf("add short finished as %+v", b)
+	}
 	for i := range 8 {
 		gittest.Commit(t, long, "g"+strconv.Itoa(i)+".go", "package p\n\nfunc G() {}\n// "+strconv.Itoa(i)+"\n", "c")
 	}
-	for i := range 40 {
+	for i := range 2 {
 		gittest.Commit(t, short, "t"+strconv.Itoa(i)+".go", "package s\n\nfunc T"+strconv.Itoa(i)+"() {}\n", "x")
 	}
-	rs, _ := y.Find(t.Context(), short)
-	rl, _ := y.Find(t.Context(), long)
-	// The long repository first, so it finds the other one queued and yields.
+	rs, err := y.Find(t.Context(), short)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rl, err := y.Find(t.Context(), long)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Hold the second job at its first slice boundary until the push has reached ja while
+	// it is a queued continuation, so the window does not depend on how fast jb runs.
+	pushed := make(chan struct{})
+	slices := 0
+	y.afterSlice = func() {
+		if slices++; slices == 2 {
+			select {
+			case <-pushed:
+			case <-y.ctx.Done():
+			}
+		}
+	}
+	// Hold the write slot until both syncs are queued, so ja cannot finish before jb is
+	// waiting to make it yield.
+	y.write <- struct{}{}
 	ja, err := y.Sync(t.Context(), rl.RepoID)
 	if err != nil {
+		<-y.write
 		t.Fatal(err)
 	}
 	jb, err := y.Sync(t.Context(), rs.RepoID)
 	if err != nil {
+		<-y.write
 		t.Fatal(err)
 	}
+	<-y.write
 	waitQueuedContinuation(t, y, ja.ID)
 	if j, err := y.follow(rl, TriggerWebhook); err != nil || j.ID != ja.ID {
 		t.Fatalf("follow got %s (%v), want the waiting job %s", j.ID, err, ja.ID)
 	}
+	close(pushed)
 	_, steps := watch(t, y, ja.ID)
 	wait(t, y, jb.ID)
 	var last int64
@@ -586,7 +620,7 @@ func TestSyncPushWhileContinuationQueued(t *testing.T) {
 			last = st.Done
 		}
 	}
-	if n, want := parsedBlobs(t, y), int64(1+1+8+40); n != want {
+	if n, want := parsedBlobs(t, y), int64(1+1+8+2); n != want {
 		t.Fatalf("parsed %d blobs, want %d", n, want)
 	}
 }
